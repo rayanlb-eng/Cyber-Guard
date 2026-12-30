@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Application locale de test CyberGuard Target Lab">
+  <title>{% block title %}Target Lab{% endblock %} | CyberGuard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/target_lab.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{{ url_for('target_lab.index') }}"><span class="brand-mark">C</span><span>Cyber<span>Guard</span><small>TARGET LAB</small></span></a>
+    <nav aria-label="Navigation Target Lab">
+      <a href="{{ url_for('target_lab.index') }}">Accueil</a>
+      <a href="{{ url_for('target_lab.login') }}">Connexion démo</a>
+      <a href="{{ url_for('target_lab.comments') }}">Commentaires</a>
+      <a href="{{ url_for('target_lab.activity') }}">Activités</a>
+    </nav>
+    <span class="local-indicator"><i></i> ENVIRONNEMENT LOCAL</span>
+  </header>
+  <main class="container">
+    <div class="lab-banner"><span class="banner-icon">i</span><span><strong>Laboratoire local de démonstration</strong> — les scénarios sont contrôlés et ne ciblent aucun système externe.</span><span class="demo-pill">SIMULATION</span></div>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}<div class="messages" aria-live="polite">{% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+    <footer class="site-footer"><span>CyberGuard Target Lab</span><span>Activités enregistrées localement dans SQLite</span></footer>
+  </main>
+</body>
+</html>

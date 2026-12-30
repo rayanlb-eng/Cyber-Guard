@@ -1,0 +1,334 @@
+CYBERGUARD — GUIDE DE FONCTIONNEMENT TECHNIQUE
+================================================
+
+Document fondé sur le code source présent dans le dépôt. Les comportements décrits ci-dessous correspondent aux modules actuellement implémentés, pas à toutes les architectures ou protections évoquées dans les documents universitaires.
+
+
+1. ARCHITECTURE GÉNÉRALE
+------------------------
+
+CyberGuard est une application locale écrite en Python avec Flask. SQLite conserve les événements, les alertes, les changements de statut et les traces des protections de rendu. Le navigateur sert les pages HTML et CSS; un petit fichier JavaScript envoie les changements de statut du Dashboard.
+
+Organisation des fichiers importants :
+
+- run.py : point d’entrée de développement; crée l’application Flask avec create_app().
+- config.py : paramètres généraux, chemin SQLite, seuil DoS, fenêtre de détection et attributs du cookie.
+- cyberguard/__init__.py : factory Flask, configuration, hooks de sécurité, initialisation de la base et enregistrement des Blueprints.
+- cyberguard/database.py : création additive du schéma SQLite et des index.
+- cyberguard/csrf.py : création et vérification du jeton CSRF conservé dans la session Flask.
+- cyberguard/target_lab/routes.py : pages et formulaires du Target Lab.
+- cyberguard/target_lab/services.py : création des événements correspondant aux interactions et simulations.
+- cyberguard/target_lab/event_store.py : insertion et lecture des événements SQLite, ainsi que les compteurs d’événements du Dashboard.
+- cyberguard/logs/collector.py : validation et collecte unifiée; transmet chaque événement au moteur de détection.
+- cyberguard/detection/rules.py : définitions des trois règles et motifs textuels XSS.
+- cyberguard/detection/engine.py : analyse d’un événement, déclenchement des règles et demande de création d’alerte.
+- cyberguard/alerts/service.py : création, déduplication, lecture, filtres et statut des alertes; historique des statuts.
+- cyberguard/protection/service.py : enregistrement et lecture des traces d’application des protections de rendu.
+- cyberguard/dashboard/routes.py : charge les compteurs et listes depuis les services SQLite puis affiche le Dashboard.
+- cyberguard/api/routes.py : API JSON des événements, alertes, historiques et changements de statut.
+- cyberguard/templates/ : HTML du Dashboard et du Target Lab.
+- cyberguard/static/css/ : styles du Dashboard et du Target Lab.
+- cyberguard/static/js/dashboard.js : envoi du changement de statut d’une alerte avec fetch et jeton CSRF.
+- tests/ : tests automatisés du Target Lab, du backend de détection/alertes/API et du Dashboard.
+- instance/cyberguard.sqlite3 : base locale par défaut créée à l’exécution; son contenu évolue avec les visites et simulations.
+- requirements.txt : dépendance Flask. SQLite provient de la bibliothèque standard Python.
+
+Flask reçoit les requêtes HTTP, associe les URL aux fonctions de routes et rend les templates. Les Blueprints regroupent les routes du Dashboard, du Target Lab et de l’API. Les fonctions métier ouvrent des connexions SQLite courtes à partir de DATABASE_PATH; il n’y a pas d’ORM ni de connexion partagée en permanence.
+
+Chemin de données typique : formulaire du Target Lab → route Flask → service Target Lab → collect_event() → table target_lab_events → analyze_event() → règle éventuelle → service d’alertes → tables alerts et alert_events → lecture du Dashboard depuis SQLite.
+
+
+2. DÉMARRAGE DE L’APPLICATION
+-----------------------------
+
+1. run.py importe create_app depuis le paquet cyberguard et construit la variable app.
+2. create_app() instancie Flask, charge Config puis applique, s’il est fourni, le dictionnaire de configuration de test.
+3. initialize_database() crée le dossier parent de DATABASE_PATH si nécessaire, puis crée les tables et index absents. La migration des colonnes d’alertes est additive.
+4. create_app() importe et enregistre dashboard_blueprint, target_lab_blueprint et api_blueprint.
+5. Les hooks de requête configurent le jeton CSRF sur les routes des formulaires et de l’API. Pour les pages HTML sélectionnées, une trace de protection de rendu XSS est enregistrée avant le traitement de la vue. Après la vue, une Content-Security-Policy est ajoutée à la réponse.
+6. Le serveur de développement Flask écoute localement.
+
+Commandes PowerShell depuis la racine du projet, si l’environnement virtuel est déjà installé :
+
+    .\.venv\Scripts\python.exe run.py
+
+Ou, après activation de l’environnement virtuel :
+
+    python -m flask --app run run --debug
+
+Adresses principales :
+
+- Dashboard : http://127.0.0.1:5000/
+- Accueil du Target Lab : http://127.0.0.1:5000/lab/
+- Connexion de démonstration : http://127.0.0.1:5000/lab/login
+- Commentaires : http://127.0.0.1:5000/lab/comments
+- Activités : http://127.0.0.1:5000/lab/activity
+
+Le chemin SQLite par défaut est instance/cyberguard.sqlite3. CYBERGUARD_DATABASE peut le remplacer. Le serveur Flask de run.py est un serveur de développement, pas un serveur de production.
+
+
+3. TARGET LAB ET SIMULATIONS
+----------------------------
+
+Les interactions POST attendent un jeton CSRF valide. Les formulaires HTML contiennent le jeton dans un champ csrf_token. Les chaînes saisies sont des données; le code ne les passe pas à un interpréteur JavaScript ni à un navigateur comme code.
+
+3.1 Simulation XSS
+
+1. L’utilisateur saisit une chaîne dans le formulaire de la page /lab/.
+2. Le formulaire appelle POST /lab/simulate/xss.
+3. La route vérifie CSRF, enlève les espaces extérieurs et refuse une valeur vide ou de plus de 500 caractères (MAX_TEXT_LENGTH dans target_lab/services.py). Elle appelle record_xss_test().
+4. Le service envoie à collect_event() un événement simulation_xss, source target_lab, une description et des métadonnées contenant payload, executed=false et simulation=true.
+5. collect_event() enregistre l’événement puis appelle analyze_event(). Si le texte correspond à un motif de la règle XSS, une alerte est créée.
+6. La page Activités affiche le contenu comme texte dans un template Jinja avec auto-échappement. La chaîne ne s’exécute pas.
+
+Ce que la simulation représente : une entrée textuelle ressemblant à certains motifs XSS et le traitement/affichage sûr de cette donnée. Elle ne lance pas d’attaque dans un navigateur et ne prouve pas l’existence d’une vulnérabilité XSS dans la maquette.
+
+3.2 Simulation MITM
+
+1. L’utilisateur clique sur le formulaire MITM de /lab/.
+2. POST /lab/simulate/mitm vérifie CSRF et appelle record_mitm_simulation().
+3. Le service collecte un événement simulation_mitm avec simulation=true, scenario=interception_attempt, integrity=unverified et network_access=false.
+4. La règle MITM reconnaît ces indicateurs explicites et crée une alerte moyenne liée à l’événement.
+
+Ce qui est simulé : un événement pédagogique décrivant une tentative fictive d’interception. Aucune communication n’est lue, modifiée ou relayée; il n’y a pas d’observation de paquets réseau.
+
+3.3 Simulation DoS
+
+1. L’utilisateur choisit le nombre d’événements synthétiques dans le formulaire de /lab/.
+2. POST /lab/simulate/dos vérifie CSRF, convertit request_count en entier et accepte uniquement une valeur de 1 à MAX_DOS_SYNTHETIC_REQUESTS, fixé à 5.
+3. record_dos_simulation() appelle collect_event() une fois par événement. Chaque événement a le type simulation_dos_request et les métadonnées simulation=true, synthetic=true, un numéro, le total demandé et network_access=false.
+4. Chaque événement est analysé lors de sa collecte. Lorsque le seuil configuré est atteint dans la fenêtre temporelle, le moteur crée une alerte DoS synthétique.
+
+Les cinq événements maximum sont des insertions de lignes SQLite, pas cinq requêtes HTTP envoyées au serveur cible. Cette simulation ne consomme pas volontairement de capacité réseau et ne teste pas un véritable déni de service.
+
+3.4 Connexion de démonstration, commentaires et visites
+
+- GET /lab/login affiche un formulaire et enregistre une visite de page. POST /lab/login valide le nom d’affichage (40 caractères maximum), puis produit demo_login. Il n’y a ni compte, ni mot de passe, ni authentification réelle.
+- GET /lab/comments affiche le formulaire et enregistre une visite. POST /lab/comments valide un commentaire non vide de 500 caractères maximum puis produit comment_submitted. Le commentaire peut déclencher la règle XSS si son texte contient un motif reconnu.
+- Les vues d’accueil et d’activités produisent aussi des événements page_visit. Les visites ordinaires n’ont normalement pas de règle associée.
+
+
+4. COLLECTE ET STOCKAGE DES ÉVÉNEMENTS
+--------------------------------------
+
+collect_event(event_type, source, description, metadata=None), dans cyberguard/logs/collector.py, effectue les contrôles suivants :
+
+- event_type, source et description doivent être des chaînes non vides après suppression des espaces extérieurs;
+- event_type est limité à 64 caractères et doit respecter le motif de lettres minuscules, chiffres et soulignement;
+- source est limitée à 64 caractères et doit respecter le motif alphanumérique, soulignement, point ou tiret;
+- description est limitée à 500 caractères;
+- metadata doit être un dictionnaire JSON valide, sans NaN et d’au plus 16 384 octets UTF-8.
+
+La fonction insère ensuite l’événement dans target_lab_events, récupère son identifiant, appelle analyze_event(event_id), puis retourne l’identifiant. La collecte et l’analyse sont donc synchrones dans la requête du formulaire. Si l’analyse échoue après l’insertion, l’événement a déjà été écrit; il n’existe pas de transaction unique couvrant à la fois l’insertion de l’événement et tout le traitement ultérieur.
+
+Colonnes de target_lab_events :
+
+- id : identifiant SQLite;
+- event_type : type normalisé de l’événement;
+- source : source déclarée, par exemple target_lab;
+- description : résumé textuel;
+- occurred_at : horodatage UTC formaté à la seconde;
+- metadata_json : dictionnaire sérialisé en JSON (charge XSS, indicateurs simulation, etc.).
+
+Tables SQLite créées par database.initialize_database() :
+
+- events : ancienne table générique avec category, message et created_at. Le collecteur actuel n’y écrit pas.
+- target_lab_events : événements actuels du Target Lab.
+- alerts : alertes avec titre, sévérité, statut et champs de règle (rule_id, rule_name, event_type, description, fingerprint, updated_at). Les colonnes de règle sont ajoutées si une ancienne base ne les contient pas.
+- alert_events : association plusieurs-à-plusieurs entre une alerte et les identifiants des événements déclencheurs.
+- alert_status_history : ancien et nouveau statut, horodatage et alerte associée.
+- protection_actions : type de menace, action, résultat, horodatage et métadonnées de la trace de protection.
+
+Des index sont créés sur le temps et type des événements, les filtres des alertes, l’empreinte des alertes et le temps des actions de protection. Les requêtes utilisent des paramètres SQL; le code n’assemble pas de valeurs utilisateur dans des requêtes SQL.
+
+
+5. MOTEUR DE DÉTECTION
+----------------------
+
+analyze_event(event_id), dans cyberguard/detection/engine.py, relit l’événement et ses métadonnées depuis SQLite. Elle choisit la règle selon event_type, vérifie la condition, prépare une explication, puis appelle create_or_update_alert(). Elle ne lance aucune attaque et n’utilise pas de Machine Learning.
+
+5.1 XSS_INPUT_INDICATOR
+
+- Types examinés : simulation_xss et comment_submitted.
+- Valeur inspectée : metadata.payload pour une simulation XSS, sinon metadata.comment.
+- Motifs définis dans detection/rules.py, insensibles à la casse :
+  * <\s*script\b : élément script;
+  * javascript\s*: : schéma javascript;
+  * \bon[a-z]+\s*= : attribut commençant par on suivi de lettres et d’un signe égal;
+  * <\s*iframe\b : élément iframe.
+- Un seul motif suffit (seuil 1 par événement).
+- Sévérité : high.
+- Exemple : <script>alert("demo")</script> correspond au motif script_element. Le texte reste inerte; la règle produit une alerte qui référence l’événement.
+
+Cette règle cherche quelques signatures textuelles précises. Elle ne valide pas toutes les formes possibles de XSS et ne conclut pas qu’un code a été exécuté.
+
+5.2 MITM_SIMULATION_INDICATOR
+
+- Type examiné : simulation_mitm.
+- Déclenchement si au moins un indicateur est présent : scenario vaut interception_attempt ou data_modification_attempt; integrity vaut unverified ou modified; ou data_modified vaut exactement true.
+- Sévérité : medium; seuil effectif : un indicateur dans un événement.
+- Exemple réel créé par le Target Lab : scenario=interception_attempt et integrity=unverified déclenchent la règle.
+
+La règle détecte les métadonnées de la simulation, pas un intercepteur réseau.
+
+5.3 DOS_SYNTHETIC_BURST
+
+- Type examiné : simulation_dos_request.
+- Seuls les événements de ce type ayant à la fois metadata.simulation=true et metadata.synthetic=true sont comptés.
+- Le moteur recherche les événements dont occurred_at est supérieur ou égal à l’horodatage courant moins la fenêtre configurée.
+- Le seuil par défaut est 3 événements dans 10 secondes. Il est lu dans config.py par detection_rules() via DETECTION_DOS_THRESHOLD et DETECTION_DOS_WINDOW_SECONDS.
+- Sévérité : medium.
+- Exemple : une soumission DoS de 3 événements synthétiques enregistre trois lignes. À l’analyse du troisième événement, les trois sont dans la fenêtre et la règle crée l’alerte.
+
+La précision des horodatages enregistrés est à la seconde. Le compteur ne mesure ni débit HTTP réel ni charge machine. Si la fenêtre ou le seuil sont modifiés dans la configuration, la règle utilise ces valeurs.
+
+5.4 Déduplication
+
+Pour XSS et MITM, l’empreinte est construite à partir de l’identifiant de règle et de l’identifiant de l’événement : le retraitement du même événement ne crée donc pas une deuxième alerte pour cette empreinte. Pour DoS, l’empreinte utilise l’identifiant de règle et une tranche temporelle calculée à partir du timestamp divisé par la durée de fenêtre. alerts a un index unique partiel sur fingerprint; create_or_update_alert() fait INSERT OR IGNORE et associe les événements à l’alerte déjà présente si elle existe. alert_events évite les liens en double via sa clé primaire composée.
+
+
+6. SYSTÈME D’ALERTES
+--------------------
+
+create_or_update_alert() reçoit les données de la règle, les IDs déclencheurs, une explication et une empreinte. Une nouvelle alerte reçoit le statut new, la date UTC, le titre de la règle et sa sévérité. La première création ajoute aussi une ligne à alert_status_history avec previous_status NULL. Les IDs source sont insérés dans alert_events.
+
+Sévérités acceptées par les services et filtres : low, medium, high, critical. Les trois règles présentes utilisent high pour XSS et medium pour MITM/DoS. Les autres sévérités existent comme valeurs prises en charge, mais les règles courantes ne les attribuent pas.
+
+Statuts modifiables : new, in_progress et resolved. open est accepté comme filtre historique, pas comme nouvelle valeur de statut. update_alert_status() écrit le changement et l’historique seulement si le statut change. Le Dashboard envoie le statut via son JavaScript à l’API POST; le backend vérifie CSRF et la valeur du statut.
+
+Les descriptions expliquent les indicateurs observés. Une alerte signifie qu’une règle locale a reconnu un signal selon ses conditions; elle ne certifie pas une attaque réelle.
+
+
+7. DASHBOARD
+------------
+
+GET / appelle dashboard.routes.index(). La route demande aux services leurs résumés et listes, puis rend templates/dashboard.html.
+
+Origine des données :
+
+- get_dashboard_event_summary() exécute COUNT(*) sur target_lab_events et des sommes conditionnelles pour simulation_xss, simulation_mitm et simulation_dos_request. Les événements page_visit, login et commentaires ordinaires sont inclus dans le total, mais pas dans les compteurs spécifiques de simulation.
+- get_alert_summary() compte les lignes d’alerts et regroupe par severity et status.
+- list_alerts(limit=8) obtient les huit dernières alertes pour les panneaux résumé et gestion.
+- get_recent_events(limit=8) prend les événements les plus récents de target_lab_events.
+- get_protection_summary() compte les lignes de protection_actions; get_recent_protection_actions(limit=5) lit les cinq plus récentes.
+
+Les barres de sévérité sont des éléments HTML <progress>, alimentés par les comptes calculés depuis SQLite; ce ne sont pas des graphiques alimentés par un service externe. Les tableaux et listes utilisent également les données retournées par les requêtes SQLite. Les libellés, couleurs, seuils de règle, limites de liste, textes et valeurs des formulaires sont de la présentation ou de la configuration. Les comptes, événements, alertes et traces de protection sont dynamiques et viennent de la base. Quand la base est vide, les requêtes donnent zéro et les pages affichent les états vides; aucune série fictive n’est utilisée.
+
+Le formulaire de statut contient un jeton CSRF. dashboard.js envoie un JSON contenant le statut à l’URL construite pour l’alerte; après succès, la page est rechargée pour refléter le statut stocké. Les détails visibles incluent règle, type d’événement, explication et IDs associés.
+
+
+8. API JSON EXISTANTE
+---------------------
+
+Les routes de l’API sont dans cyberguard/api/routes.py et ont le préfixe /api.
+
+- GET /api/events
+  Paramètres facultatifs : limit (entier 1 à 100, défaut 50) et event_type (lettres minuscules, chiffres et soulignement selon le motif du collecteur). Retour : data.items, data.count et data.limit, avec événements et metadata décodées. Erreur de paramètre : JSON error et code HTTP 400.
+- GET /api/alerts
+  Paramètres facultatifs : limit (entier 1 à 100, défaut 100), severity (low, medium, high, critical), status (new, in_progress, resolved ou open historique). Retour : data.items, data.count et data.limit. Valeur invalide : 400 JSON.
+- POST /api/alerts/<alert_id>/status
+  Corps : objet JSON avec status égal à new, in_progress ou resolved. Nécessite un jeton X-CSRF-Token valide lié au cookie de session. Succès : data avec l’alerte mise à jour. Jeton absent/invalide ou JSON/champ invalide : 400; alerte absente : 404.
+- GET /api/alerts/<alert_id>/history
+  Retour : data.items et data.count de l’historique des statuts. Alerte inconnue : 404.
+
+Le Blueprint API appelle ensure_csrf_token() avant chaque route API. Le jeton est requis pour la mutation POST, pas pour les GET. Les réponses d’erreur utilisent {"error":{"code":"...","message":"..."}}. Aucun endpoint d’écriture d’événement via API n’est présent.
+
+
+9. PROTECTIONS RÉELLEMENT IMPLÉMENTÉES
+--------------------------------------
+
+XSS : Jinja échappe par défaut les variables dans les templates HTML; les entrées ont des limites de longueur; les valeurs sont affichées comme texte. Le hook after_request définit la CSP : default-src 'self', scripts et styles depuis la même origine, pas d’objets, pas de base URL modifiable, pas de frames et formulaires limités à la même origine. Le cookie de session utilise HttpOnly et SameSite=Lax. Secure dépend de CYBERGUARD_HTTPS_ONLY et est désactivé par défaut pour HTTP local.
+
+Le hook trace une action contextual_output_encoding_and_csp dans protection_actions sur les GET d’endpoints HTML sélectionnés : Dashboard et pages du Target Lab. Ce nombre est un compte de traces de rendu enregistrées; ce n’est pas un compte d’attaques bloquées. La validation d’entrée ne remplace pas l’encodage contextuel; ici l’échappement HTML repose principalement sur Jinja. Aucun assainisseur de HTML riche n’est présent, car les formulaires n’acceptent pas de contenu HTML à rendre comme contenu enrichi.
+
+MITM : aucune protection TLS, validation de certificat, mTLS, détection ARP/DNS ou surveillance réseau n’est implémentée. L’événement MITM est fictif.
+
+DoS : aucune limitation de débit HTTP, quota par source, file d’attente bornée ou contre-mesure anti-DoS n’est implémentée. La limite de 5 dans le formulaire borne uniquement la création de lignes synthétiques par soumission. La règle détecte une rafale de données synthétiques, elle ne protège pas le serveur d’un trafic DoS.
+
+CSRF : les formulaires POST du Target Lab et le changement d’état de l’alerte vérifient un jeton comparé avec secrets.compare_digest(). Les paramètres SQL sont liés avec des placeholders. Le code n’emploie pas SQL Injection.
+
+
+10. SCÉNARIO CHRONOLOGIQUE COMPLET
+----------------------------------
+
+Exemple XSS avec le texte <script>alert("demo")</script> :
+
+1. L’utilisateur ouvre /lab/ et envoie le formulaire XSS.
+2. Flask route la requête vers target_lab.simulate_xss; la route vérifie le jeton CSRF et la taille.
+3. record_xss_test() construit l’événement simulation_xss avec le texte et executed=false.
+4. collect_event() valide les champs JSON, puis event_store.insert_event() écrit la ligne SQLite et retourne son ID.
+5. collect_event() appelle analyze_event(ID). Cette fonction relit l’événement; xss_indicators() détecte script_element.
+6. create_or_update_alert() écrit une ligne alerts avec sévérité high, une empreinte propre à cet événement et le statut new; alert_events relie l’alerte à l’ID source; alert_status_history garde le statut initial.
+7. Flask redirige le navigateur vers /lab/activity. Le template rend les métadonnées comme texte échappé.
+8. Lorsque / est demandé, dashboard.index() relit événements, alertes, liens et traces depuis SQLite puis affiche les comptes réels et l’alerte.
+9. Si l’utilisateur change le statut, dashboard.js envoie le JSON avec le jeton CSRF vers POST /api/alerts/<id>/status; le service écrit le nouveau statut et une ligne d’historique.
+
+Pour MITM, les étapes sont les mêmes avec l’événement simulation_mitm et la règle MITM_SIMULATION_INDICATOR. Pour DoS, le service crée plusieurs événements simulation_dos_request; chacun est collecté et analysé. Au seuil, la règle DOS_SYNTHETIC_BURST crée une alerte reliée aux événements de la fenêtre.
+
+
+11. LIMITES DU PROJET
+---------------------
+
+CyberGuard sait enregistrer des interactions locales, exécuter trois règles déterministes, créer/dédupliquer des alertes, conserver leur historique et présenter les données SQLite dans une interface. Il fournit une API locale de lecture et une route protégée pour modifier le statut.
+
+Il ne collecte pas de véritables logs de serveurs Big Data, de trafic réseau ou de métriques de CPU, mémoire, Kafka ou Spark. Il n’inclut ni HDFS, ni Hadoop/MapReduce, ni Spark, ni Kafka, ni infrastructure distribuée. Les événements proviennent des routes de cette application et portent les indicateurs explicites des simulations. Le projet ne comporte pas de Machine Learning.
+
+Les règles sont simples et explicables, mais elles ont une couverture limitée et peuvent manquer des comportements non décrits par leurs motifs. Les détections MITM et DoS sont attachées aux métadonnées synthétiques locales. Une alerte est un résultat de règle, pas une confirmation d’incident réel. SQLite et le serveur de développement conviennent à une démonstration locale, pas à une collecte Big Data à grande échelle ni à un service exposé.
+
+Le rapport et la présentation décrivent des mécanismes plus larges que ce code. Ils évoquent notamment des journaux/flux/métriques Big Data et des pistes d’analyse, des protections réseau et d’infrastructure. Le rapport cite pour XSS la validation, l’encodage de sortie, CSP et les mesures de cookies; le code contient les limites de saisie, l’auto-échappement Jinja, la CSP et les attributs de cookie indiqués plus haut, mais pas une infrastructure de filtrage/WAF. Les documents recommandent/présentent TLS et validation de certificat pour MITM ainsi que limitations de débit/quotas pour DoS; ces protections n’existent pas dans le code courant. La présentation présente aussi SVM, Random Forest et Isolation Forest comme méthodes étudiées, mais aucune n’est implémentée. Le diaporama précise que la maquette ne contient pas d’infrastructure Big Data à grande échelle ni de résultats expérimentaux. CyberGuard doit donc être présenté comme une maquette locale pédagogique de collecte et détection par règles, et non comme un détecteur d’attaques réseau réelles ou une plateforme Big Data.
+
+
+12. PRÉPARATION À LA PRÉSENTATION
+---------------------------------
+
+Notions à maîtriser :
+
+- Blueprint Flask et app factory : organisation des routes et construction de l’application.
+- Événement, métadonnées JSON, horodatage, source et identifiant.
+- Chaîne collecte → stockage → analyse par règles → alerte → Dashboard.
+- Seuil DoS 3 et fenêtre 10 secondes par défaut; plafond de 5 événements synthétiques par soumission.
+- Déduplication par fingerprint et relation alert_events.
+- CSRF, auto-échappement Jinja, CSP et attributs de cookie.
+- Différence entre événement de simulation, détection par règle, alerte et mesure de protection réellement appliquée.
+- Limites d’une maquette locale et différence avec une véritable infrastructure Big Data.
+
+Fonctions sources à connaître :
+
+- cyberguard.create_app() dans cyberguard/__init__.py : démarre et assemble Flask.
+- initialize_database() dans cyberguard/database.py : installe le schéma SQLite.
+- simulate_xss(), simulate_mitm(), simulate_dos() dans cyberguard/target_lab/routes.py : reçoivent les formulaires de simulation.
+- record_xss_test(), record_mitm_simulation(), record_dos_simulation() dans cyberguard/target_lab/services.py : construisent les événements.
+- collect_event() dans cyberguard/logs/collector.py : valide, stocke et lance l’analyse.
+- analyze_event(), _trigger_result() dans cyberguard/detection/engine.py : évaluent les règles et produisent le résultat de détection.
+- detection_rules(), xss_indicators() dans cyberguard/detection/rules.py : conditions, sévérités et motifs.
+- create_or_update_alert(), update_alert_status(), get_alert_history() dans cyberguard/alerts/service.py : persistance et suivi des alertes.
+- get_dashboard_event_summary() dans cyberguard/target_lab/event_store.py et get_alert_summary() dans cyberguard/alerts/service.py : calculs présentés.
+- dashboard.index() dans cyberguard/dashboard/routes.py : prépare les données du template.
+- API dans cyberguard/api/routes.py; protection de rendu dans cyberguard/protection/service.py et hooks dans cyberguard/__init__.py.
+
+Questions possibles de l’enseignante et réponses conformes au code :
+
+Q. CyberGuard intercepte-t-il une vraie communication MITM ?
+R. Non. Le bouton crée un événement fictif avec network_access=false. La règle classe ces métadonnées; elle n’observe pas de réseau.
+
+Q. La simulation DoS envoie-t-elle des requêtes au serveur ?
+R. Non. Elle écrit entre une et cinq lignes d’événement synthétique. Trois événements dans la fenêtre configurée suffisent par défaut à déclencher la règle.
+
+Q. Comment l’application empêche-t-elle l’exécution de la chaîne XSS ?
+R. Elle stocke la chaîne comme texte et l’affiche dans un template Jinja échappé; la CSP limite également scripts et styles inline. La règle de détection inspecte du texte et ne l’exécute jamais.
+
+Q. Quelle est la différence entre détection et protection dans ce projet ?
+R. La détection applique des conditions aux événements et crée une alerte. La protection implémentée concerne le rendu XSS local et est tracée lors de la réponse des pages HTML. Les protections MITM par TLS et DoS par rate limiting ne sont pas implémentées.
+
+Q. Les compteurs du Dashboard sont-ils des exemples fixes ?
+R. Non, les comptes des événements, alertes et traces sont calculés par des requêtes SQLite. Les noms, couleurs, limites d’affichage et paramètres de règles sont, eux, définis dans le code/configuration.
+
+Q. Le projet utilise-t-il Spark ou Kafka ?
+R. Non. Ces technologies sont discutées dans la présentation comme éléments d’architecture Big Data, mais l’application actuelle utilise Flask et une base SQLite locale.
+
+Q. Pourquoi ne pas appeler cela une détection réelle d’attaque ?
+R. Les entrées analysées sont générées par le Target Lab et les indicateurs de MITM/DoS sont fournis dans les métadonnées. Il n’y a pas de collecte réseau ni de télémétrie réelle; les règles détectent des signaux de démonstration.
+
+
+FIN DU DOCUMENT
+

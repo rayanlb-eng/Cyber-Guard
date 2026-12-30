@@ -1,0 +1,10 @@
+{% extends "target_lab/base.html" %}
+{% block title %}Activités récentes{% endblock %}
+{% block content %}
+<section class="activity-page"><div class="eyebrow">JOURNAL LOCAL · SQLITE</div><h1>Activités récentes</h1><p class="lead">Événements produits par les interactions et simulations du Target Lab. Chaque événement est analysé immédiatement par les règles locales; les événements sans indicateur ne créent pas d'alerte.</p>
+  {% if events %}<div class="event-table-wrap"><table class="event-table"><thead><tr><th>ID</th><th>Type</th><th>Description</th><th>Source</th><th>Horodatage</th><th>Métadonnées</th></tr></thead><tbody>
+  {% for event in events %}<tr><td class="event-id">{{ event.id }}</td><td><span class="type-pill">{{ event.event_type }}</span></td><td>{{ event.description }}{% if event.metadata.payload is defined %}<pre class="safe-payload">{{ event.metadata.payload }}</pre>{% endif %}</td><td>{{ event.source }}</td><td class="timestamp">{{ event.occurred_at }}</td><td><details><summary>Voir</summary><pre>{{ event.metadata | tojson(indent=2) }}</pre></details></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state">Aucune activité pour le moment.</div>{% endif %}
+  <a class="back-link" href="{{ url_for('target_lab.index') }}">← Retour à l'accueil du lab</a>
+</section>
+{% endblock %}

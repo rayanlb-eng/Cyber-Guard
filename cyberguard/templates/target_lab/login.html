@@ -1,0 +1,5 @@
+{% extends "target_lab/base.html" %}
+{% block title %}Connexion de démonstration{% endblock %}
+{% block content %}
+<section class="form-page"><div class="eyebrow">INTERACTION NORMALE</div><h1>Connexion de démonstration</h1><p class="lead">Cette page ne vérifie aucun compte. Saisissez un nom d'affichage pour générer un événement pédagogique.</p><form class="form-card" method="post"><input type="hidden" name="csrf_token" value="{{ session['csrf_token'] }}"><label for="username">Nom d'affichage</label><input id="username" name="username" maxlength="40" autocomplete="off" placeholder="Ex. Étudiant" required><p class="form-hint">N'entrez pas de mot de passe ou d'information personnelle.</p><button class="button primary" type="submit">Enregistrer la connexion démo</button></form><a class="back-link" href="{{ url_for('target_lab.index') }}">← Retour à l'accueil du lab</a></section>
+{% endblock %}

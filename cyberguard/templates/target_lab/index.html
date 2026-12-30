@@ -1,0 +1,32 @@
+{% extends "target_lab/base.html" %}
+{% block title %}Accueil du laboratoire{% endblock %}
+{% block content %}
+<section class="hero">
+  <div><div class="eyebrow">APPLICATION CIBLE · LOCAL</div><h1>Bienvenue dans le<br><span>Target Lab</span></h1><p>Explorez des interactions web ordinaires et des scénarios de sécurité pédagogiques. Chaque action est journalisée comme un événement de laboratoire.</p><div class="hero-actions"><a class="button primary" href="{{ url_for('target_lab.login') }}">Essayer la connexion démo <span>→</span></a><a class="text-link" href="{{ url_for('target_lab.activity') }}">Voir les activités</a></div></div>
+  <div class="hero-visual" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="shield">⬡<b>CG</b></div><div class="orbit-dot dot-one"></div><div class="orbit-dot dot-two"></div><div class="orbit-dot dot-three"></div></div>
+</section>
+
+<section class="section-heading"><div><div class="eyebrow">PARCOURS DU LABORATOIRE</div><h2>Interactions de démonstration</h2></div><span class="section-note">Aucune donnée réelle requise</span></section>
+<section class="card-grid normal-grid">
+  <article class="feature-card"><div class="card-icon blue-icon">↗</div><h3>Connexion de démonstration</h3><p>Simulez une connexion avec un nom d'affichage. Aucun compte ni mot de passe réel n'est utilisé.</p><a href="{{ url_for('target_lab.login') }}" class="card-link">Ouvrir la page <span>→</span></a></article>
+  <article class="feature-card"><div class="card-icon teal-icon">✎</div><h3>Commentaire</h3><p>Soumettez un commentaire de test. Le texte est conservé comme donnée et affiché de façon sûre.</p><a href="{{ url_for('target_lab.comments') }}" class="card-link">Écrire un commentaire <span>→</span></a></article>
+  <article class="feature-card"><div class="card-icon violet-icon">◷</div><h3>Activités récentes</h3><p>Consultez les visites, interactions et événements de simulation enregistrés localement.</p><a href="{{ url_for('target_lab.activity') }}" class="card-link">Consulter le journal <span>→</span></a></article>
+</section>
+
+<section class="section-heading simulation-heading"><div><div class="eyebrow">SCÉNARIOS CONTRÔLÉS</div><h2>Simulations pédagogiques</h2></div><span class="simulation-label"><i></i> ÉVÉNEMENTS SYNTHÉTIQUES UNIQUEMENT</span></section>
+<section class="simulation-grid">
+  <article class="simulation-card"><div class="simulation-title"><div class="card-icon orange-icon">&lt;/&gt;</div><div><h3>XSS · chaîne inerte</h3><span class="scenario-tag">TEXTE UNIQUEMENT</span></div></div><p>La chaîne saisie est enregistrée comme texte de test. Elle n'est jamais interprétée ni exécutée par la page.</p>
+    <form method="post" action="{{ url_for('target_lab.simulate_xss') }}"><input type="hidden" name="csrf_token" value="{{ session['csrf_token'] }}"><label for="payload">Chaîne de test</label><input id="payload" name="payload" maxlength="500" placeholder="Ex. texte de test inoffensif" required><button class="button outline" type="submit">Enregistrer l'événement</button></form>
+  </article>
+  <article class="simulation-card"><div class="simulation-title"><div class="card-icon blue-icon">⇄</div><div><h3>MITM · scénario fictif</h3><span class="scenario-tag">SANS RÉSEAU</span></div></div><p>Crée un événement pédagogique représentant une tentative fictive. Aucune communication n'est interceptée ou modifiée.</p>
+    <form method="post" action="{{ url_for('target_lab.simulate_mitm') }}"><input type="hidden" name="csrf_token" value="{{ session['csrf_token'] }}"><button class="button outline" type="submit">Générer l'événement fictif</button></form>
+  </article>
+  <article class="simulation-card"><div class="simulation-title"><div class="card-icon red-icon">⌁</div><div><h3>DoS · requêtes synthétiques</h3><span class="scenario-tag">MAX. 5 ÉVÉNEMENTS</span></div></div><p>Journalise quelques exemples de requêtes simulées. Aucun appel HTTP n'est effectué et le plafond est imposé côté serveur.</p>
+    <form method="post" action="{{ url_for('target_lab.simulate_dos') }}"><input type="hidden" name="csrf_token" value="{{ session['csrf_token'] }}"><label for="request_count">Nombre d'événements (1 à 5)</label><input id="request_count" name="request_count" type="number" min="1" max="5" value="3" required><button class="button outline" type="submit">Générer les événements synthétiques</button></form>
+  </article>
+</section>
+
+<section class="recent-panel"><div class="panel-title"><div><div class="eyebrow">JOURNAL LOCAL</div><h2>Activité récente</h2></div><a href="{{ url_for('target_lab.activity') }}" class="text-link">Tout afficher →</a></div>
+  {% if recent_events %}<div class="recent-list">{% for event in recent_events %}<div class="recent-row"><span class="event-bullet"></span><div><strong>{{ event.event_type }}</strong><p>{{ event.description }}</p></div><time>{{ event.occurred_at }}</time></div>{% endfor %}</div>{% else %}<div class="empty-state">Aucune activité enregistrée pour le moment. Visitez une page ou essayez une interaction ci-dessus.</div>{% endif %}
+</section>
+{% endblock %}

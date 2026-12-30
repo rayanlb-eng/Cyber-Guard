@@ -1,0 +1,5 @@
+{% extends "target_lab/base.html" %}
+{% block title %}Commentaire de démonstration{% endblock %}
+{% block content %}
+<section class="form-page"><div class="eyebrow">INTERACTION NORMALE</div><h1>Commentaire de démonstration</h1><p class="lead">Le commentaire sera conservé dans le journal local pour les futures étapes d'analyse.</p><form class="form-card" method="post"><input type="hidden" name="csrf_token" value="{{ session['csrf_token'] }}"><label for="comment">Votre commentaire</label><textarea id="comment" name="comment" maxlength="500" rows="5" placeholder="Écrivez un commentaire de test…" required></textarea><p class="form-hint">500 caractères maximum. Le contenu est traité comme du texte.</p><button class="button primary" type="submit">Soumettre le commentaire</button></form><a class="back-link" href="{{ url_for('target_lab.index') }}">← Retour à l'accueil du lab</a></section>
+{% endblock %}
